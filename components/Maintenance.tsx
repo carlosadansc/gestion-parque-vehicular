@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { MaintenanceRecord, Vehicle, AppSetting, MaintenanceType, Supplier } from '../types';
 import { SortableTh, useSortableData } from '../utils/tableSort';
@@ -22,6 +22,27 @@ interface MaintenanceHistoryParams {
   startDate: string;
   endDate: string;
 }
+
+const MAINTENANCE_FORM_STEPS = [
+  {
+    label: 'Servicio',
+    title: 'Datos del servicio',
+    description: 'Identifica el vehículo y describe el trabajo que necesita.',
+    icon: 'directions_car'
+  },
+  {
+    label: 'Taller',
+    title: 'Ingreso al taller',
+    description: 'Asigna el proveedor y registra el estado y las fechas de atención.',
+    icon: 'build'
+  },
+  {
+    label: 'Costos',
+    title: 'Cotización y cierre',
+    description: 'Captura el presupuesto. Agrega factura y pago cuando el servicio termine.',
+    icon: 'request_quote'
+  }
+] as const;
 
 const normalizeDateKey = (value: unknown): string => {
   return toDateInputValue(value);
@@ -223,6 +244,8 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
   const [showModal, setShowModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editingRecord, setEditingRecord] = useState<MaintenanceRecord | null>(null);
+  const [formStep, setFormStep] = useState(1);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>('todos');
   const [filterVehicleId, setFilterVehicleId] = useState<string>('todos');
   const [filterProvider, setFilterProvider] = useState<string>('todos');
@@ -351,7 +374,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
   const vehicleDropdownOptions = useMemo<SearchableDropdownOption[]>(() => (
     vehicles.map(vehicle => ({
       value: vehicle.id,
-      label: vehicle.model || 'Desconocido'
+      label: [vehicle.plate, vehicle.model].filter(Boolean).join(' · ') || 'Desconocido'
     }))
   ), [vehicles]);
 
@@ -423,8 +446,77 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
     return maxNum + 1;
   }, [records]);
 
+  const activeFormStep = MAINTENANCE_FORM_STEPS[formStep - 1] || MAINTENANCE_FORM_STEPS[0];
+
+  const goToFormStep = (step: number) => {
+    setFormError('');
+    setFormStep(Math.max(1, Math.min(MAINTENANCE_FORM_STEPS.length, step)));
+    formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const showFormError = (message: string) => {
+    setFormError(message);
+    formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const getFormStepError = (step: number): string | null => {
+    if (step === 1) {
+      if (!formData.date.trim()) {
+        return 'Selecciona la fecha en que se solicitó el servicio.';
+      }
+      if (!vehicleDropdownOptions.some(option => option.value === formData.vehicleId)) {
+        return 'Selecciona un vehículo de la lista para registrar el mantenimiento.';
+      }
+      if (!formServiceTypeDropdownOptions.some(option => option.value === formData.serviceType)) {
+        return 'Selecciona un tipo de servicio de la lista.';
+      }
+      const odometer = Number(formData.odometer);
+      if (!formData.odometer.trim() || !Number.isFinite(odometer) || odometer < 0) {
+        return 'Captura el kilometraje actual del vehículo en kilómetros.';
+      }
+      if (!formData.description.trim()) {
+        return 'Agrega una descripción del servicio o problema para continuar.';
+      }
+    }
+
+    if (step === 2) {
+      if (!formData.provider || !formProviderOptions.includes(formData.provider)) {
+        return 'Selecciona un proveedor existente en la lista.';
+      }
+      if (!formData.entryDate) {
+        return 'Captura la fecha y hora de ingreso al taller.';
+      }
+    }
+
+    return null;
+  };
+
+  const navigateToFormStep = (targetStep: number) => {
+    const nextStep = Math.max(1, Math.min(MAINTENANCE_FORM_STEPS.length, targetStep));
+    if (nextStep <= formStep) {
+      goToFormStep(nextStep);
+      return;
+    }
+
+    for (let step = 1; step < nextStep; step += 1) {
+      const error = getFormStepError(step);
+      if (error) {
+        setFormStep(step);
+        showFormError(error);
+        return;
+      }
+    }
+
+    goToFormStep(nextStep);
+  };
+
+  const handleContinue = () => {
+    navigateToFormStep(formStep + 1);
+  };
+
   const handleEdit = (record: MaintenanceRecord) => {
     setFormError('');
+    setFormStep(1);
     setEditingRecord(record);
     setFormData({
       date: toDateInputValue(record.date, getLocalDateInputValue()),
@@ -489,17 +581,29 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingRecord && formStep < MAINTENANCE_FORM_STEPS.length) {
+      handleContinue();
+      return;
+    }
     setFormError('');
+    if (!formData.date.trim()) {
+      showFormError('Selecciona la fecha en que se solicitó el servicio.');
+      return;
+    }
     if (!vehicleDropdownOptions.some(option => option.value === formData.vehicleId)) {
-      setFormError('Selecciona un vehículo de la lista para registrar el mantenimiento.');
+      showFormError('Selecciona un vehículo de la lista para registrar el mantenimiento.');
       return;
     }
     if (!formServiceTypeDropdownOptions.some(option => option.value === formData.serviceType)) {
-      setFormError('Selecciona un tipo de servicio de la lista.');
+      showFormError('Selecciona un tipo de servicio de la lista.');
+      return;
+    }
+    if (!formData.description.trim()) {
+      showFormError('Agrega una descripción del servicio o problema para continuar.');
       return;
     }
     if (!formData.provider || !formProviderOptions.includes(formData.provider)) {
-      setFormError('Selecciona un proveedor existente en la lista.');
+      showFormError('Selecciona un proveedor existente en la lista.');
       return;
     }
 
@@ -536,7 +640,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
       setFormError('');
     } catch (err) {
       const message = err instanceof Error ? err.message : "Error al guardar mantenimiento";
-      setFormError(message);
+      showFormError(message);
     } finally {
       setIsSaving(false);
     }
@@ -545,6 +649,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
   const resetForm = () => {
     setFormError('');
     setEditingRecord(null);
+    setFormStep(1);
     setFormData({ 
       date: getLocalDateInputValue(),
       vehicleId: '', 
@@ -1049,23 +1154,108 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
 
       {showModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-secondary/60 backdrop-blur-sm p-4 animate-in fade-in duration-300 no-print">
-          <div className="bg-surface rounded-2xl w-full max-w-4xl border border-border overflow-hidden animate-in zoom-in-95 duration-300">
+          <div role="dialog" aria-modal="true" aria-labelledby="maintenance-form-title" className={`bg-surface rounded-2xl w-full ${editingRecord ? 'max-w-4xl' : 'max-w-3xl'} border border-border overflow-hidden animate-in zoom-in-95 duration-300`}>
             <div className="px-8 py-6 border-b border-border flex justify-between items-center bg-surface-subtle/50">
               <div>
-                <h3 className="text-xl font-black text-text tracking-tight">
-                  {editingRecord ? 'Actualizar Reporte de Servicio' : 'Nuevo Registro de Mantenimiento'}
+                <h3 id="maintenance-form-title" className="text-xl font-black text-text tracking-tight">
+                  {editingRecord ? 'Actualizar Reporte de Servicio' : 'Registrar servicio de mantenimiento'}
                 </h3>
-                <p className="text-xs font-bold text-text-muted uppercase tracking-widest mt-0.5">Control de ingresos y facturación de taller</p>
+                <p className="text-xs font-semibold text-text-muted mt-1">
+                  {editingRecord
+                    ? 'Actualiza los datos del ingreso, el taller y la facturación.'
+                    : 'Completa tres pasos para registrar el ingreso y dar seguimiento al servicio.'}
+                </p>
               </div>
               <button onClick={() => !isSaving && setShowModal(false)} disabled={isSaving} className="size-10 rounded-lg hover:bg-surface transition-all flex items-center justify-center text-text-muted" aria-label="Cerrar modal">
                 <span className="material-symbols-outlined" aria-hidden="true">close</span>
               </button>
             </div>
             
-            <form onSubmit={handleSubmit} autoComplete="off" className="p-8 overflow-y-auto max-h-[80vh] custom-scrollbar">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* SECCIÓN BÁSICA */}
-                <div className="space-y-6">
+            <form ref={formRef} onSubmit={handleSubmit} autoComplete="off" className="p-6 sm:p-8 overflow-y-auto max-h-[80vh] custom-scrollbar">
+              {!editingRecord && (
+                <div className="mb-7 space-y-4">
+                  <ol className="grid grid-cols-3 gap-2" aria-label="Pasos para registrar un servicio de mantenimiento">
+                    {MAINTENANCE_FORM_STEPS.map((step, index) => {
+                      const stepNumber = index + 1;
+                      const isCurrent = formStep === stepNumber;
+                      const isComplete = formStep > stepNumber;
+                      return (
+                        <li key={step.label}>
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => navigateToFormStep(stepNumber)}
+                            aria-current={isCurrent ? 'step' : undefined}
+                            aria-label={`Ir al paso ${stepNumber}: ${step.title}`}
+                            className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-3 text-left transition-colors sm:px-3 ${
+                              isCurrent
+                                ? 'border-primary bg-primary/5 text-primary hover:bg-primary/10'
+                                : isComplete
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                  : 'border-border bg-surface text-text-muted hover:border-primary/50 hover:bg-primary/5 hover:text-text'
+                            }`}
+                          >
+                            <span className={`flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-black ${
+                              isCurrent ? 'bg-primary text-white' : isComplete ? 'bg-emerald-600 text-white' : 'bg-surface-subtle text-text-muted'
+                            }`}>
+                              {isComplete
+                                ? <span className="material-symbols-outlined text-base" aria-hidden="true">check</span>
+                                : stepNumber}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-[10px] font-black uppercase tracking-widest">{step.label}</span>
+                              <span className="hidden text-[9px] font-semibold text-text-muted sm:block">{step.title}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+
+                  <div role="status" aria-live="polite" className="flex items-start gap-3 rounded-xl border border-primary/15 bg-primary/5 px-4 py-3">
+                    <span className="material-symbols-outlined mt-0.5 text-primary" aria-hidden="true">{activeFormStep.icon}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-black text-text">Paso {formStep} de {MAINTENANCE_FORM_STEPS.length} · {activeFormStep.title}</p>
+                      <p className="mt-0.5 text-xs text-text-muted">{activeFormStep.description}</p>
+                    </div>
+                    <span className="shrink-0 text-[9px] font-bold text-text-muted">* Obligatorio</span>
+                  </div>
+
+                  {formStep === 1 && vehicleDropdownOptions.length === 0 && (
+                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+                      No hay vehículos disponibles. Registra uno en el módulo Vehículos antes de crear el servicio.
+                    </p>
+                  )}
+                  {formStep === 1 && formServiceTypeDropdownOptions.length === 0 && (
+                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+                      No hay tipos de servicio disponibles. Agrégalos en Catálogos para poder continuar.
+                    </p>
+                  )}
+                  {formStep === 1 && formProviderOptions.length === 0 && (
+                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+                      Antes de avanzar, asegúrate de tener al menos un taller registrado en Catálogos.
+                    </p>
+                  )}
+                  {formStep === 2 && formProviderOptions.length === 0 && (
+                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+                      No hay talleres registrados. Agrega un proveedor en Catálogos para poder continuar.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {formError && (
+                <p role="alert" className="mb-6 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-600">
+                  {formError}
+                </p>
+              )}
+
+              <div className={`grid grid-cols-1 ${editingRecord ? 'md:grid-cols-2' : ''} gap-8`}>
+                {(editingRecord || formStep < 3) && (
+                  <div className="space-y-6">
+                    {(editingRecord || formStep === 1) && (
+                      <section className="space-y-6">
+                        {/* SECCIÓN BÁSICA */}
                   {/* Header de sección */}
                   <div className="flex items-center gap-3 pb-2">
                     <div className="size-8 bg-blue-100 rounded-lg flex items-center justify-center">
@@ -1075,6 +1265,24 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                   </div>
                   
                   <div className="bg-surface p-6 rounded-2xl border border-border space-y-4">
+                    <div className="space-y-2">
+                      <label htmlFor="maintenance-request-date" className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">
+                        Fecha de solicitud *
+                      </label>
+                      <input
+                        id="maintenance-request-date"
+                        type="date"
+                        required
+                        disabled={isSaving}
+                        className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all"
+                        value={formData.date}
+                        onChange={e => setFormData(previous => ({ ...previous, date: e.target.value }))}
+                      />
+                      <p className="ml-1 text-[10px] font-semibold text-text-muted">
+                        La fecha de hoy viene seleccionada; cámbiala si la solicitud se recibió otro día.
+                      </p>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Consecutivo</label>
@@ -1090,11 +1298,13 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                     <div className="grid grid-cols-2 gap-4">
                       <SearchableDropdown
                         id="maintenance-vehicle"
-                        label="Vehículo"
+                        label="Vehículo *"
                         value={formData.vehicleId}
                         options={vehicleDropdownOptions}
                         placeholder="Buscar vehículo..."
-                        helperText="Escribe para filtrar y selecciona un vehículo."
+                        helperText={vehicleDropdownOptions.length === 0
+                          ? 'No hay vehículos registrados. Agrega uno en el módulo Vehículos.'
+                          : 'Escribe para buscar y selecciona el vehículo que ingresará al taller.'}
                         disabled={isSaving}
                         listboxClassName="w-[calc(100%_+_4rem)] max-w-[calc(100vw_-_2rem)]"
                         onValueChange={vehicleId => {
@@ -1103,17 +1313,19 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                         }}
                       />
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Kilometraje (Km)</label>
-                        <input type="number" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all" value={formData.odometer} onChange={e => setFormData({...formData, odometer: e.target.value})} />
+                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Kilometraje actual (km) *</label>
+                        <input type="number" min="0" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all" value={formData.odometer} onChange={e => setFormData({...formData, odometer: e.target.value})} />
                       </div>
                     </div>
                       <SearchableDropdown
                         id="maintenance-service-type"
-                        label="Tipo de Servicio"
+                        label="Tipo de servicio *"
                         value={formData.serviceType}
                         options={formServiceTypeDropdownOptions}
                         placeholder="Buscar tipo de servicio..."
-                        helperText="Escribe para filtrar y selecciona un tipo de la lista."
+                        helperText={formServiceTypeDropdownOptions.length === 0
+                          ? 'No hay tipos registrados. Agrégalos en Catálogos antes de continuar.'
+                          : 'Busca y selecciona el servicio que se realizará.'}
                         disabled={isSaving}
                         onValueChange={serviceType => {
                           setFormData(previous => ({ ...previous, serviceType }));
@@ -1121,11 +1333,15 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                         }}
                       />
                     <div className="space-y-2">
-                      <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Descripción del Problema</label>
-                      <textarea rows={4} disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none resize-none focus:bg-surface focus:border-primary transition-all" placeholder="Describe el problema o servicio requerido..." value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} />
+                      <label htmlFor="maintenance-description" className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Descripción del servicio *</label>
+                      <textarea id="maintenance-description" rows={4} required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none resize-none focus:bg-surface focus:border-primary transition-all" placeholder="Describe qué se debe revisar o reparar..." value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} />
                     </div>
                   </div>
+                      </section>
+                    )}
 
+                    {(editingRecord || formStep === 2) && (
+                      <section className="space-y-6">
                   {/* Header de sección */}
                   <div className="flex items-center gap-3 pb-2 pt-4">
                     <div className="size-8 bg-amber-100 rounded-lg flex items-center justify-center">
@@ -1137,11 +1353,13 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                   <div className="bg-surface p-6 rounded-2xl border border-border space-y-4">
                     <SearchableDropdown
                       id="maintenance-provider"
-                      label="Proveedor / Taller"
+                      label="Proveedor / taller *"
                       value={formData.provider}
                       options={formProviderDropdownOptions}
                       placeholder="Buscar proveedor..."
-                      helperText="Escribe para filtrar y selecciona un proveedor."
+                      helperText={formProviderOptions.length === 0
+                        ? 'No hay talleres registrados. Agrega un proveedor en Catálogos para continuar.'
+                        : 'Busca y selecciona el taller que atenderá el vehículo.'}
                       disabled={isSaving}
                       onValueChange={provider => {
                         const selectedSupplier = suppliers.find(supplier => String(supplier.name || '').trim() === provider);
@@ -1169,7 +1387,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Estado</label>
+                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Estado *</label>
                         <select required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all" value={formData.status} onChange={e => setFormData({...formData, status: e.target.value as any})}>
                           <option value="scheduled">Programado</option>
                           <option value="in-progress">En Proveedor</option>
@@ -1178,7 +1396,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                         </select>
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Fecha de Ingreso</label>
+                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Fecha de ingreso *</label>
                         <input type="datetime-local" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all" value={formData.entryDate} onChange={e => setFormData({...formData, entryDate: e.target.value})} />
                       </div>
                     </div>
@@ -1187,9 +1405,13 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                         <input type="date" disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all" value={formData.estimatedDeliveryDate} onChange={e => setFormData({...formData, estimatedDeliveryDate: e.target.value})} />
                     </div>
                   </div>
+                      </section>
+                    )}
                 </div>
+                )}
 
                 {/* SECCIÓN FINANCIERA */}
+                {(editingRecord || formStep === 3) && (
                 <div className="space-y-6">
                   {/* Header de sección */}
                   <div className="flex items-center gap-3 pb-2">
@@ -1209,8 +1431,8 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                         <input disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-bold outline-none focus:bg-surface focus:border-primary transition-all" value={formData.quoteNumber} onChange={e => setFormData({...formData, quoteNumber: e.target.value})} />
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Monto ($)</label>
-                        <input type="number" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-black outline-none focus:bg-surface focus:border-primary transition-all" value={formData.quoteCost} onChange={e => setFormData({...formData, quoteCost: e.target.value})} />
+                        <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Monto cotizado ($) *</label>
+                        <input type="number" min="0" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-black outline-none focus:bg-surface focus:border-primary transition-all" value={formData.quoteCost} onChange={e => setFormData({...formData, quoteCost: e.target.value})} />
                       </div>
                     </div>
                   </div>
@@ -1269,35 +1491,55 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                     </div>
                   </div>
                 </div>
+                )}
               </div>
 
-              {formError && (
-                <p className="text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2 mt-6">
-                  {formError}
-                </p>
-              )}
-
-              <div className="pt-8 flex gap-4">
-                <button 
+              <div className="pt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <button
                   type="button" disabled={isSaving}
                   onClick={() => setShowModal(false)}
-                  className="flex-1 py-4 text-[11px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-subtle rounded-md transition-all disabled:opacity-50"
+                  className="rounded-xl px-5 py-3 text-[11px] font-black uppercase tracking-widest text-text-muted transition-all hover:bg-surface-subtle disabled:opacity-50"
                 >
                   Cancelar
                 </button>
-                <button 
-                  type="submit" disabled={isSaving}
-                  className="flex-[2] py-4 bg-primary text-white text-[11px] font-black uppercase tracking-widest rounded-md hover:opacity-90 transition-all disabled:opacity-80 flex items-center justify-center gap-3"
-                >
-                  {isSaving ? (
-                    <>
-                      <span className="material-symbols-outlined animate-spin text-xl">sync</span>
-                      Sincronizando...
-                    </>
-                  ) : (
-                    editingRecord ? 'Actualizar Registro' : 'Confirmar Ingreso a Taller'
+                <div className="flex justify-end gap-3">
+                  {!editingRecord && formStep > 1 && (
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => goToFormStep(formStep - 1)}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-5 py-3 text-[11px] font-black uppercase tracking-widest text-text transition-all hover:bg-surface-subtle disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_back</span>
+                      Atrás
+                    </button>
                   )}
-                </button>
+                  {!editingRecord && formStep < MAINTENANCE_FORM_STEPS.length ? (
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={handleContinue}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-[11px] font-black uppercase tracking-widest text-white transition-all hover:opacity-90 disabled:opacity-60"
+                    >
+                      Continuar
+                      <span className="material-symbols-outlined text-base" aria-hidden="true">arrow_forward</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit" disabled={isSaving}
+                      className="inline-flex items-center justify-center gap-3 rounded-xl bg-primary px-6 py-3 text-[11px] font-black uppercase tracking-widest text-white transition-all hover:opacity-90 disabled:opacity-80"
+                    >
+                      {isSaving ? (
+                        <>
+                          <span className="material-symbols-outlined animate-spin text-xl" aria-hidden="true">sync</span>
+                          Sincronizando...
+                        </>
+                      ) : (
+                        editingRecord ? 'Actualizar registro' : 'Guardar servicio'
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
           </div>
