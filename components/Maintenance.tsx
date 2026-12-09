@@ -17,10 +17,13 @@ interface MaintenanceProps {
   onSync: () => void;
 }
 
-interface MaintenanceHistoryParams {
-  vehicleId: string;
+interface MaintenanceReportFilters {
+  vehicleLabel: string;
+  providerLabel: string;
+  statusLabel: string;
   startDate: string;
   endDate: string;
+  searchQuery: string;
 }
 
 const MAINTENANCE_FORM_STEPS = [
@@ -73,8 +76,13 @@ interface SearchableDropdownProps {
   value: string;
   options: SearchableDropdownOption[];
   placeholder: string;
-  helperText: string;
+  helperText?: string;
   disabled: boolean;
+  compact?: boolean;
+  hideLabel?: boolean;
+  required?: boolean;
+  clearValueOnSearch?: boolean;
+  showHelperText?: boolean;
   listboxClassName?: string;
   onValueChange: (value: string) => void;
 }
@@ -85,8 +93,13 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
   value,
   options,
   placeholder,
-  helperText,
+  helperText = '',
   disabled,
+  compact = false,
+  hideLabel = false,
+  required = true,
+  clearValueOnSearch = true,
+  showHelperText = true,
   listboxClassName = '',
   onValueChange
 }) => {
@@ -141,8 +154,15 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
   };
 
   return (
-    <div className="space-y-2">
-      <label htmlFor={id} className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">{label}</label>
+    <div className={compact ? 'relative w-full min-w-0' : 'space-y-2'}>
+      <label
+        htmlFor={id}
+        className={hideLabel
+          ? 'sr-only'
+          : 'text-[10px] font-black text-text-muted uppercase tracking-widest ml-1'}
+      >
+        {label}
+      </label>
       <div className="relative">
         <input
           id={id}
@@ -150,14 +170,16 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
           disabled={disabled}
           autoComplete="off"
           role="combobox"
-          aria-required="true"
+          aria-required={required}
           aria-autocomplete="list"
           aria-expanded={isOpen}
           aria-controls={listboxId}
           aria-activedescendant={isOpen && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
-          aria-describedby={helpId}
-          aria-invalid={Boolean(searchValue.trim() && !value)}
-          className="w-full bg-surface-subtle border border-border rounded-md pl-4 pr-12 py-3 text-sm font-bold text-text outline-none focus:bg-surface focus:border-primary transition-all"
+          aria-describedby={showHelperText ? helpId : undefined}
+          aria-invalid={required && Boolean(searchValue.trim() && !value)}
+          className={compact
+            ? 'w-full bg-surface border border-border rounded-md pl-3 pr-10 py-2 text-xs font-bold text-text outline-none focus:bg-surface focus:border-primary transition-all'
+            : 'w-full bg-surface-subtle border border-border rounded-md pl-4 pr-12 py-3 text-sm font-bold text-text outline-none focus:bg-surface focus:border-primary transition-all'}
           placeholder={placeholder}
           value={searchValue}
           onFocus={() => {
@@ -174,7 +196,7 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
           onKeyDown={handleKeyDown}
           onChange={event => {
             setSearchValue(event.target.value);
-            onValueChange('');
+            if (clearValueOnSearch) onValueChange('');
             setIsOpen(true);
             setActiveIndex(-1);
           }}
@@ -232,8 +254,8 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
           </p>
         )}
       </div>
-      <p id={helpId} className="text-[10px] font-semibold text-text-muted ml-1">{helperText}</p>
-      {searchValue.trim() && !value && (
+      {showHelperText && <p id={helpId} className="text-[10px] font-semibold text-text-muted ml-1">{helperText}</p>}
+      {required && searchValue.trim() && !value && (
         <p className="text-[10px] font-bold text-rose-600 ml-1">Selecciona una opción de la lista para continuar.</p>
       )}
     </div>
@@ -254,14 +276,11 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
   
   // Print States
   const [showPrintPreview, setShowPrintPreview] = useState(false);
-  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [showReportPreview, setShowReportPreview] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<MaintenanceRecord | null>(null);
-  const [historyVehicleId, setHistoryVehicleId] = useState('');
-  const [historyStartDate, setHistoryStartDate] = useState('');
-  const [historyEndDate, setHistoryEndDate] = useState('');
-  const [historyParams, setHistoryParams] = useState<MaintenanceHistoryParams | null>(null);
-  const [historyError, setHistoryError] = useState('');
+  const [reportRecords, setReportRecords] = useState<MaintenanceRecord[]>([]);
+  const [reportFilters, setReportFilters] = useState<MaintenanceReportFilters | null>(null);
   const [formError, setFormError] = useState('');
 
   const settingsMap = useMemo(() => {
@@ -378,6 +397,16 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
     }))
   ), [vehicles]);
 
+  const filterVehicleDropdownOptions = useMemo<SearchableDropdownOption[]>(() => ([
+    { value: 'todos', label: 'Todos los vehículos' },
+    ...vehicleDropdownOptions
+  ]), [vehicleDropdownOptions]);
+
+  const filterProviderDropdownOptions = useMemo<SearchableDropdownOption[]>(() => ([
+    { value: 'todos', label: 'Todos los proveedores' },
+    ...providerOptions.map(provider => ({ value: provider, label: provider }))
+  ]), [providerOptions]);
+
   const selectedFilterVehicle = useMemo(() => (
     filterVehicleId === 'todos' ? null : vehicles.find(vehicle => vehicle.id === filterVehicleId) || null
   ), [filterVehicleId, vehicles]);
@@ -414,31 +443,23 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
     return { totalInvoiced, totalQuoted, inWorkshop, completed, cancelled, balance: totalQuoted - totalInvoiced };
   }, [filteredRecords]);
 
-  const historyVehicle = useMemo(() => (
-    historyParams ? vehicles.find(vehicle => vehicle.id === historyParams.vehicleId) || null : null
-  ), [historyParams, vehicles]);
-
-  const historyRecords = useMemo(() => {
-    if (!historyParams) return [];
-    return records
-      .filter(record => {
-        if (record.vehicleId !== historyParams.vehicleId) return false;
-        const recordDate = normalizeDateKey(record.date) || normalizeDateKey(record.entryDate);
-        return Boolean(recordDate && recordDate >= historyParams.startDate && recordDate <= historyParams.endDate);
-      })
-      .sort((a, b) => {
-        const dateComparison = normalizeDateKey(a.date).localeCompare(normalizeDateKey(b.date));
-        return dateComparison || (a.consecutiveNumber || 0) - (b.consecutiveNumber || 0);
-      });
-  }, [historyParams, records]);
-
-  const historyTotals = useMemo(() => {
-    const billableRecords = historyRecords.filter(item => item.status !== 'cancelled');
+  const reportTotals = useMemo(() => {
+    const billableRecords = reportRecords.filter(item => item.status !== 'cancelled');
     const quoted = billableRecords.reduce((acc, item) => acc + (Number(item.quoteCost) || 0), 0);
     const invoiced = billableRecords.reduce((acc, item) => acc + (Number(item.invoiceAmount) || 0), 0);
-    const cancelled = historyRecords.length - billableRecords.length;
+    const cancelled = reportRecords.length - billableRecords.length;
     return { quoted, invoiced, cancelled, balance: quoted - invoiced };
-  }, [historyRecords]);
+  }, [reportRecords]);
+
+  const reportDateRangeLabel = reportFilters
+    ? reportFilters.startDate && reportFilters.endDate
+      ? `${formatDate(reportFilters.startDate)} – ${formatDate(reportFilters.endDate)}`
+      : reportFilters.startDate
+        ? `Desde ${formatDate(reportFilters.startDate)}`
+        : reportFilters.endDate
+          ? `Hasta ${formatDate(reportFilters.endDate)}`
+          : 'Todas las fechas'
+    : 'Todas las fechas';
 
   const nextConsecutiveNumber = useMemo(() => {
     if (!records || records.length === 0) return 1;
@@ -545,37 +566,25 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
     setShowPrintPreview(true);
   };
 
-  const handleOpenHistoryModal = () => {
-    const today = getLocalDateInputValue();
-    setHistoryVehicleId(filterVehicleId !== 'todos' ? filterVehicleId : '');
-    setHistoryStartDate(filterStartDate || `${today.slice(0, 4)}-01-01`);
-    setHistoryEndDate(filterEndDate || today);
-    setHistoryError('');
-    setShowHistoryModal(true);
+  const handleOpenMaintenanceReport = () => {
+    const vehicleLabel = selectedFilterVehicle
+      ? [selectedFilterVehicle.model || selectedFilterVehicle.brand, selectedFilterVehicle.plate].filter(Boolean).join(' · ')
+      : 'Todos los vehículos';
+
+    setReportRecords([...sortedRecords]);
+    setReportFilters({
+      vehicleLabel,
+      providerLabel: selectedFilterProviderLabel,
+      statusLabel: filterStatus === 'todos' ? 'Todos los estados' : statusMap[filterStatus] || filterStatus,
+      startDate: filterStartDate,
+      endDate: filterEndDate,
+      searchQuery: searchQuery.trim()
+    });
+    setShowReportModal(true);
   };
 
-  const handleGenerateHistory = () => {
-    if (!historyVehicleId || !historyStartDate || !historyEndDate) {
-      setHistoryError('Selecciona el vehículo y captura ambas fechas.');
-      return;
-    }
-    if (historyStartDate > historyEndDate) {
-      setHistoryError('La fecha inicial no puede ser posterior a la fecha final.');
-      return;
-    }
-
-    const hasRecords = records.some(record => {
-      const recordDate = normalizeDateKey(record.date) || normalizeDateKey(record.entryDate);
-      return record.vehicleId === historyVehicleId && recordDate >= historyStartDate && recordDate <= historyEndDate;
-    });
-    if (!hasRecords) {
-      setHistoryError('No hay mantenimientos registrados para ese vehículo en el rango indicado.');
-      return;
-    }
-
-    setHistoryParams({ vehicleId: historyVehicleId, startDate: historyStartDate, endDate: historyEndDate });
-    setHistoryError('');
-    setShowHistoryModal(false);
+  const handleGenerateMaintenanceReport = () => {
+    setShowReportModal(false);
     setShowReportPreview(true);
   };
 
@@ -975,7 +984,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
       </div>
 
       <div className="card no-print">
-        <div className="px-4 py-3 border-b border-border bg-surface-subtle grid grid-cols-1 2xl:grid-cols-[auto_1fr] gap-3">
+        <div className="px-4 py-3 border-b border-border bg-surface-subtle grid grid-cols-1 gap-3">
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
             <button onClick={() => setFilterStatus('todos')} className={`filter-pill ${filterStatus === 'todos' ? 'filter-pill-active' : 'filter-pill-inactive'}`}>Todos</button>
             <button onClick={() => setFilterStatus('in-progress')} className={`filter-pill ${filterStatus === 'in-progress' ? 'filter-pill-warning' : 'filter-pill-inactive'}`}>En Taller</button>
@@ -983,61 +992,69 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
             <button onClick={() => setFilterStatus('completed')} className={`filter-pill ${filterStatus === 'completed' ? 'filter-pill-success' : 'filter-pill-inactive'}`}>Completados</button>
             <button onClick={() => setFilterStatus('cancelled')} className={`filter-pill ${filterStatus === 'cancelled' ? 'filter-pill-active' : 'filter-pill-inactive'}`}>Cancelados</button>
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_minmax(220px,1fr)_auto_auto_auto] items-center gap-3 2xl:justify-self-end">
-            <select
-              value={filterVehicleId}
-              onChange={e => setFilterVehicleId(e.target.value)}
-              className="bg-surface border border-border rounded-md px-3 py-2 text-xs font-bold outline-none focus:border-primary w-full lg:max-w-[420px]"
-              aria-label="Filtrar por vehiculo"
-            >
-              <option value="todos">Todos los vehiculos</option>
-              {vehicles.map(vehicle => (
-                <option key={vehicle.id} value={vehicle.id}>
-                  {vehicle.model}
-                </option>
-              ))}
-            </select>
-            <select
-              value={filterProvider}
-              onChange={e => setFilterProvider(e.target.value)}
-              className="bg-surface border border-border rounded-md px-3 py-2 text-xs font-bold outline-none focus:border-primary w-full lg:max-w-[360px]"
-              aria-label="Filtrar por proveedor"
-            >
-              <option value="todos">Todos los proveedores</option>
-              {providerOptions.map(provider => (
-                <option key={provider} value={provider}>
-                  {provider}
-                </option>
-              ))}
-            </select>
-            <label className="grid grid-cols-[auto_minmax(150px,1fr)] items-center gap-2">
+          <div className="grid min-w-0 grid-cols-1 sm:grid-cols-2 2xl:grid-cols-12 items-center gap-3">
+            <div className="min-w-0 2xl:col-span-3">
+              <SearchableDropdown
+                id="maintenance-filter-vehicle"
+                label="Filtrar por vehículo"
+                value={filterVehicleId}
+                options={filterVehicleDropdownOptions}
+                placeholder="Todos los vehículos"
+                disabled={false}
+                compact
+                hideLabel
+                required={false}
+                clearValueOnSearch={false}
+                showHelperText={false}
+                listboxClassName="absolute left-0 top-full z-50 mt-1 w-full"
+                onValueChange={setFilterVehicleId}
+              />
+            </div>
+            <div className="min-w-0 2xl:col-span-3">
+              <SearchableDropdown
+                id="maintenance-filter-provider"
+                label="Filtrar por proveedor"
+                value={filterProvider}
+                options={filterProviderDropdownOptions}
+                placeholder="Todos los proveedores"
+                disabled={false}
+                compact
+                hideLabel
+                required={false}
+                clearValueOnSearch={false}
+                showHelperText={false}
+                listboxClassName="absolute left-0 top-full z-50 mt-1 w-full"
+                onValueChange={setFilterProvider}
+              />
+            </div>
+            <label className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 2xl:col-span-2">
               <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Desde</span>
               <input
                 type="date"
                 value={filterStartDate}
                 onChange={e => setFilterStartDate(e.target.value)}
-                className="bg-surface border border-border rounded-md px-3 py-2 text-xs font-bold outline-none focus:border-primary"
+                className="min-w-0 w-full bg-surface border border-border rounded-md px-3 py-2 text-xs font-bold outline-none focus:border-primary"
                 aria-label="Fecha inicial"
               />
             </label>
-            <label className="grid grid-cols-[auto_minmax(150px,1fr)] items-center gap-2">
+            <label className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 2xl:col-span-2">
               <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Hasta</span>
               <input
                 type="date"
                 value={filterEndDate}
                 onChange={e => setFilterEndDate(e.target.value)}
-                className="bg-surface border border-border rounded-md px-3 py-2 text-xs font-bold outline-none focus:border-primary"
+                className="min-w-0 w-full bg-surface border border-border rounded-md px-3 py-2 text-xs font-bold outline-none focus:border-primary"
                 aria-label="Fecha final"
               />
             </label>
-            <div className="flex items-center justify-end gap-2">
+            <div className="col-span-1 flex min-w-0 flex-wrap items-center justify-end gap-2 sm:col-span-2 2xl:col-span-2">
             {(filterVehicleId !== 'todos' || filterProvider !== 'todos' || filterStartDate || filterEndDate) && (
-              <button onClick={() => { setFilterVehicleId('todos'); setFilterProvider('todos'); setFilterStartDate(''); setFilterEndDate(''); }} className="btn btn-ghost text-xs">
+              <button onClick={() => { setFilterVehicleId('todos'); setFilterProvider('todos'); setFilterStartDate(''); setFilterEndDate(''); }} className="btn btn-ghost text-xs shrink-0 whitespace-nowrap">
                 <span className="material-symbols-outlined ui-icon">backspace</span> Limpiar
               </button>
             )}
-            <button onClick={handleOpenHistoryModal} className="btn btn-ghost text-xs">
-              <span className="material-symbols-outlined ui-icon">history</span> Historial del vehículo
+            <button onClick={handleOpenMaintenanceReport} className="btn btn-ghost text-xs shrink-0 whitespace-nowrap">
+              <span className="material-symbols-outlined ui-icon">picture_as_pdf</span> Reporte PDF
             </button>
             </div>
           </div>
@@ -1432,7 +1449,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                       </div>
                       <div className="space-y-2">
                         <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Monto cotizado ($) *</label>
-                        <input type="number" min="0" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-black outline-none focus:bg-surface focus:border-primary transition-all" value={formData.quoteCost} onChange={e => setFormData({...formData, quoteCost: e.target.value})} />
+                        <input type="number" min="0" step="0.01" required disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-black outline-none focus:bg-surface focus:border-primary transition-all" value={formData.quoteCost} onChange={e => setFormData({...formData, quoteCost: e.target.value})} />
                       </div>
                     </div>
                   </div>
@@ -1449,7 +1466,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                       </div>
                       <div className="space-y-2">
                         <label className="text-[10px] font-black text-text-muted uppercase tracking-widest ml-1">Monto ($)</label>
-                        <input type="number" disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-black outline-none focus:bg-surface focus:border-primary transition-all" value={formData.invoiceAmount} onChange={e => setFormData({...formData, invoiceAmount: e.target.value})} />
+                        <input type="number" min="0" step="0.01" disabled={isSaving} className="w-full bg-surface-subtle border border-border rounded-md px-4 py-3 text-sm font-black outline-none focus:bg-surface focus:border-primary transition-all" value={formData.invoiceAmount} onChange={e => setFormData({...formData, invoiceAmount: e.target.value})} />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
@@ -1546,17 +1563,17 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
         </div>
       )}
 
-      {showHistoryModal && (
+      {showReportModal && reportFilters && (
         <div className="fixed inset-0 z-[180] flex items-center justify-center bg-secondary/60 backdrop-blur-sm p-4 no-print">
-          <div className="bg-surface rounded-2xl w-full max-w-lg border border-border overflow-hidden shadow-2xl">
+          <div className="bg-surface rounded-2xl w-full max-w-xl border border-border overflow-hidden shadow-2xl">
             <div className="px-6 py-5 border-b border-border flex items-start justify-between bg-surface-subtle/50">
               <div>
-                <h3 className="text-lg font-black text-text">Historial de mantenimiento</h3>
-                <p className="text-xs font-bold text-text-muted mt-1">Selecciona el vehículo y el rango que aparecerá en el PDF.</p>
+                <h3 className="text-lg font-black text-text">Reporte de mantenimiento</h3>
+                <p className="text-xs font-semibold text-text-muted mt-1">El PDF usará los mismos registros que muestra la tabla.</p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowHistoryModal(false)}
+                onClick={() => setShowReportModal(false)}
                 className="btn-icon"
                 aria-label="Cerrar"
               >
@@ -1565,58 +1582,36 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
             </div>
 
             <div className="p-6 space-y-5">
-              <label className="block space-y-2">
-                <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Vehículo</span>
-                <select
-                  value={historyVehicleId}
-                  onChange={event => { setHistoryVehicleId(event.target.value); setHistoryError(''); }}
-                  className="w-full bg-surface border border-border rounded-md px-4 py-3 text-sm font-bold text-text outline-none focus:border-primary"
-                >
-                  <option value="">Seleccionar vehículo...</option>
-                  {[...vehicles]
-                    .sort((a, b) => `${a.model} ${a.plate}`.localeCompare(`${b.model} ${b.plate}`, 'es'))
-                    .map(vehicle => (
-                      <option key={vehicle.id} value={vehicle.id}>
-                        {vehicle.model || vehicle.brand || 'Vehículo'}{vehicle.plate ? ` · ${vehicle.plate}` : ''}{vehicle.economicNumber ? ` · Eco. ${vehicle.economicNumber}` : ''}
-                      </option>
-                    ))}
-                </select>
-              </label>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="block space-y-2">
-                  <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Desde</span>
-                  <input
-                    type="date"
-                    value={historyStartDate}
-                    max={historyEndDate || undefined}
-                    onChange={event => { setHistoryStartDate(event.target.value); setHistoryError(''); }}
-                    className="w-full bg-surface border border-border rounded-md px-4 py-3 text-sm font-bold text-text outline-none focus:border-primary"
-                  />
-                </label>
-                <label className="block space-y-2">
-                  <span className="text-[10px] font-black text-text-muted uppercase tracking-widest">Hasta</span>
-                  <input
-                    type="date"
-                    value={historyEndDate}
-                    min={historyStartDate || undefined}
-                    onChange={event => { setHistoryEndDate(event.target.value); setHistoryError(''); }}
-                    className="w-full bg-surface border border-border rounded-md px-4 py-3 text-sm font-bold text-text outline-none focus:border-primary"
-                  />
-                </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  ['Vehículo', reportFilters.vehicleLabel],
+                  ['Proveedor', reportFilters.providerLabel],
+                  ['Estado', reportFilters.statusLabel],
+                  ['Periodo', reportDateRangeLabel],
+                  ...(reportFilters.searchQuery ? [['Búsqueda', reportFilters.searchQuery]] : [])
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">{label}</p>
+                    <p className="mt-1 break-words text-sm font-bold text-text">{value}</p>
+                  </div>
+                ))}
               </div>
 
-              {historyError && (
-                <p className="text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-md px-4 py-3" role="alert">
-                  {historyError}
+              <p role="status" className="rounded-lg bg-primary/5 px-4 py-3 text-sm font-semibold text-text">
+                {reportRecords.length} {reportRecords.length === 1 ? 'registro coincide' : 'registros coinciden'} con los filtros actuales.
+              </p>
+
+              {reportRecords.length === 0 && (
+                <p className="text-xs font-semibold text-amber-700" role="alert">
+                  Ajusta los filtros antes de generar el PDF.
                 </p>
               )}
 
               <div className="flex justify-end gap-3 pt-1">
-                <button type="button" onClick={() => setShowHistoryModal(false)} className="btn btn-ghost">
+                <button type="button" onClick={() => setShowReportModal(false)} className="btn btn-ghost">
                   Cancelar
                 </button>
-                <button type="button" onClick={handleGenerateHistory} className="btn btn-primary">
+                <button type="button" onClick={handleGenerateMaintenanceReport} disabled={reportRecords.length === 0} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-50">
                   <span className="material-symbols-outlined ui-icon" aria-hidden="true">picture_as_pdf</span>
                   Generar PDF
                 </button>
@@ -1627,7 +1622,7 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
       )}
 
       {/* VISTA PREVIA DEL HISTORIAL DE MANTENIMIENTO */}
-      {showReportPreview && historyParams && historyVehicle && createPortal(
+      {showReportPreview && reportFilters && createPortal(
         <div id="maintenance-report-preview" className="fixed inset-0 z-[190] bg-surface flex flex-col overflow-y-auto">
           <style>{`
             @media print {
@@ -1682,7 +1677,8 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
               }
 
               #maintenance-report-printable .print-header,
-              #maintenance-report-printable .history-summary {
+              #maintenance-report-printable .report-summary,
+              #maintenance-report-printable .report-filters {
                 break-inside: avoid-page !important;
                 page-break-inside: avoid !important;
               }
@@ -1755,57 +1751,65 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                   <div className="flex flex-col">
                     <span className="text-base font-black text-text uppercase leading-none tracking-tight">Sistema para el Desarrollo Integral de la Familia</span>
                     <span className="text-base font-black text-text uppercase leading-tight tracking-tight">del Municipio de La Paz B.C.S.</span>
-                    <span className="text-[8pt] font-bold uppercase text-text-muted mt-2 tracking-[0.2em]">Historial de mantenimiento vehicular</span>
+                    <span className="text-[8pt] font-bold uppercase text-text-muted mt-2 tracking-[0.2em]">Reporte de mantenimiento vehicular</span>
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="inline-block bg-secondary text-white px-4 py-1.5 font-black text-[10pt] uppercase tracking-widest rounded-sm mb-2">
-                    Historial de mantenimiento
+                    Reporte de mantenimiento
                   </div>
-                  <p className="text-[8pt] font-black text-text-muted uppercase tracking-widest">Registros: {historyRecords.length}</p>
-                  <p className="text-[8pt] font-black text-text-muted uppercase tracking-widest mt-1">Vehículo: {historyVehicle.model || historyVehicle.brand || '---'}</p>
-                  <p className="text-[8pt] font-black text-text-muted uppercase tracking-widest mt-1">Placas: {historyVehicle.plate || '---'} · No. Eco: {historyVehicle.economicNumber || '---'}</p>
-                  <p className="text-[8pt] font-black text-text-muted uppercase tracking-widest mt-1">
-                    Rango: {formatDate(historyParams.startDate)} - {formatDate(historyParams.endDate)}
-                  </p>
+                  <p className="text-[8pt] font-black text-text-muted uppercase tracking-widest">Registros: {reportRecords.length}</p>
                   <p className="text-[8pt] text-text-muted font-bold mt-1">Emisión: {formatDate(new Date())}</p>
                 </div>
               </div>
 
-              <div className="history-summary grid grid-cols-4 gap-4 mb-6">
+              <div className="report-filters rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 mb-5">
+                <p className="text-[8pt] font-black uppercase tracking-widest text-slate-700 mb-1.5">Filtros aplicados</p>
+                <div className="grid grid-cols-3 gap-x-4 gap-y-1 text-[8pt] text-slate-700">
+                  <p><strong>Vehículo:</strong> {reportFilters.vehicleLabel}</p>
+                  <p><strong>Proveedor:</strong> {reportFilters.providerLabel}</p>
+                  <p><strong>Estado:</strong> {reportFilters.statusLabel}</p>
+                  <p><strong>Periodo:</strong> {reportDateRangeLabel}</p>
+                  {reportFilters.searchQuery && <p className="col-span-2"><strong>Búsqueda:</strong> {reportFilters.searchQuery}</p>}
+                </div>
+              </div>
+
+              <div className="report-summary grid grid-cols-4 gap-4 mb-6">
                 <div className="bg-blue-50 border border-blue-100 p-3 rounded-lg">
                   <p className="text-[8pt] font-black text-blue-600 uppercase tracking-widest mb-1">Cotizado</p>
-                  <p className="text-xl font-black text-text">${historyTotals.quoted.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
+                  <p className="text-xl font-black text-text">${reportTotals.quoted.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
                 </div>
                 <div className="bg-emerald-50 border border-emerald-100 p-3 rounded-lg">
                   <p className="text-[8pt] font-black text-emerald-600 uppercase tracking-widest mb-1">Facturado</p>
-                  <p className="text-xl font-black text-text">${historyTotals.invoiced.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
+                  <p className="text-xl font-black text-text">${reportTotals.invoiced.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 p-3 rounded-lg">
                   <p className="text-[8pt] font-black text-slate-600 uppercase tracking-widest mb-1">Diferencia</p>
-                  <p className="text-xl font-black text-text">${historyTotals.balance.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
+                  <p className="text-xl font-black text-text">${reportTotals.balance.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
                 </div>
                 <div className="bg-rose-50 border border-rose-100 p-3 rounded-lg">
                   <p className="text-[8pt] font-black text-rose-600 uppercase tracking-widest mb-1">Cancelados</p>
-                  <p className="text-xl font-black text-text">{historyTotals.cancelled}</p>
+                  <p className="text-xl font-black text-text">{reportTotals.cancelled}</p>
                 </div>
               </div>
 
               <table className="w-full border-collapse table-fixed text-[8.5pt] leading-tight">
                 <colgroup>
-                  <col className="w-[6%]" />
-                  <col className="w-[9%]" />
-                  <col className="w-[27%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[10%]" />
-                  <col className="w-[10%]" />
-                  <col className="w-[12%]" />
+                  <col className="w-[5%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[15%]" />
+                  <col className="w-[20%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[11%]" />
                   <col className="w-[12%]" />
                 </colgroup>
                 <thead>
                   <tr>
                     <th className="px-2 py-2 text-[8pt]">Folio</th>
                     <th className="px-2 py-2 text-[8pt]">Fecha</th>
+                    <th className="px-2 py-2 text-[8pt]">Vehículo</th>
                     <th className="px-2 py-2 text-[8pt]">Servicio / Descripción</th>
                     <th className="px-2 py-2 text-[8pt]">Proveedor</th>
                     <th className="px-2 py-2 text-[8pt]">Odómetro</th>
@@ -1815,10 +1819,16 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                   </tr>
                 </thead>
                 <tbody>
-                  {historyRecords.map((record) => (
+                  {reportRecords.map((record) => {
+                    const vehicle = vehicles.find(item => item.id === record.vehicleId);
+                    return (
                       <tr key={record.id}>
                         <td className="px-2 py-2 text-center font-black text-blue-700 align-top">{record.consecutiveNumber || '---'}</td>
                         <td className="px-2 py-2 text-center font-bold text-text-muted align-top whitespace-nowrap">{record.date ? formatDate(record.date) : '---'}</td>
+                        <td className="px-2 py-2 align-top break-words">
+                          <p className="font-black uppercase">{vehicle?.model || vehicle?.brand || '---'}</p>
+                          <p className="text-[7pt] text-text-muted mt-1">{vehicle?.plate || 'Sin placas'}{vehicle?.economicNumber ? ` · Eco. ${vehicle.economicNumber}` : ''}</p>
+                        </td>
                         <td className="px-2 py-2 align-top break-words">
                           <p className="font-black uppercase">{record.serviceType || '---'}</p>
                           {record.description && <p className="text-[7pt] text-text-muted mt-1">{record.description}</p>}
@@ -1833,10 +1843,11 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                           {record.paymentMethod && <p className="text-[7pt] font-bold text-text-muted uppercase">{record.paymentMethod}</p>}
                         </td>
                       </tr>
-                  ))}
-                  {historyRecords.length === 0 && (
+                    );
+                  })}
+                  {reportRecords.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="text-center font-bold text-text-muted py-8">Sin registros para el rango seleccionado.</td>
+                      <td colSpan={9} className="text-center font-bold text-text-muted py-8">Sin registros con los filtros aplicados.</td>
                     </tr>
                   )}
                 </tbody>
