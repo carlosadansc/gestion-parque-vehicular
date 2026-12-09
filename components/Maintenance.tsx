@@ -276,7 +276,6 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
   
   // Print States
   const [showPrintPreview, setShowPrintPreview] = useState(false);
-  const [showReportModal, setShowReportModal] = useState(false);
   const [showReportPreview, setShowReportPreview] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<MaintenanceRecord | null>(null);
   const [reportRecords, setReportRecords] = useState<MaintenanceRecord[]>([]);
@@ -580,11 +579,6 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
       endDate: filterEndDate,
       searchQuery: searchQuery.trim()
     });
-    setShowReportModal(true);
-  };
-
-  const handleGenerateMaintenanceReport = () => {
-    setShowReportModal(false);
     setShowReportPreview(true);
   };
 
@@ -1559,64 +1553,6 @@ const Maintenance: React.FC<MaintenanceProps> = ({ records = [], vehicles = [], 
                 </div>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {showReportModal && reportFilters && (
-        <div className="fixed inset-0 z-[180] flex items-center justify-center bg-secondary/60 backdrop-blur-sm p-4 no-print">
-          <div className="bg-surface rounded-2xl w-full max-w-xl border border-border overflow-hidden shadow-2xl">
-            <div className="px-6 py-5 border-b border-border flex items-start justify-between bg-surface-subtle/50">
-              <div>
-                <h3 className="text-lg font-black text-text">Reporte de mantenimiento</h3>
-                <p className="text-xs font-semibold text-text-muted mt-1">El PDF usará los mismos registros que muestra la tabla.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowReportModal(false)}
-                className="btn-icon"
-                aria-label="Cerrar"
-              >
-                <span className="material-symbols-outlined ui-icon" aria-hidden="true">close</span>
-              </button>
-            </div>
-
-            <div className="p-6 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  ['Vehículo', reportFilters.vehicleLabel],
-                  ['Proveedor', reportFilters.providerLabel],
-                  ['Estado', reportFilters.statusLabel],
-                  ['Periodo', reportDateRangeLabel],
-                  ...(reportFilters.searchQuery ? [['Búsqueda', reportFilters.searchQuery]] : [])
-                ].map(([label, value]) => (
-                  <div key={label} className="rounded-lg border border-border bg-surface-subtle/50 px-4 py-3">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">{label}</p>
-                    <p className="mt-1 break-words text-sm font-bold text-text">{value}</p>
-                  </div>
-                ))}
-              </div>
-
-              <p role="status" className="rounded-lg bg-primary/5 px-4 py-3 text-sm font-semibold text-text">
-                {reportRecords.length} {reportRecords.length === 1 ? 'registro coincide' : 'registros coinciden'} con los filtros actuales.
-              </p>
-
-              {reportRecords.length === 0 && (
-                <p className="text-xs font-semibold text-amber-700" role="alert">
-                  Ajusta los filtros antes de generar el PDF.
-                </p>
-              )}
-
-              <div className="flex justify-end gap-3 pt-1">
-                <button type="button" onClick={() => setShowReportModal(false)} className="btn btn-ghost">
-                  Cancelar
-                </button>
-                <button type="button" onClick={handleGenerateMaintenanceReport} disabled={reportRecords.length === 0} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-50">
-                  <span className="material-symbols-outlined ui-icon" aria-hidden="true">picture_as_pdf</span>
-                  Generar PDF
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}
